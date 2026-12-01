@@ -15,6 +15,9 @@
 import { marketPhase, isLivePhase, effectivePhase, PHASE_LABELS, shanghaiNow } from './lib/market-hours.js'
 import { normalizeSymbol, displayCode } from './lib/normalize.js'
 import { appendFileSync } from 'node:fs'
+import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { fetchTencentQuotes, quotesFresh } from './lib/quotes-tencent.js'
 import { zhangleResolve } from './lib/zhangle.js'
 
@@ -60,6 +63,90 @@ export function normalizeSettings(raw) {
   pollSeconds = Math.min(120, Math.max(1, Math.round(pollSeconds)))
   const enabled = raw?.enabled !== false
   return { symbols, pollSeconds, enabled }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 云备份（薪云 dsh-xrxs-cloud）                                               */
+/* -------------------------------------------------------------------------- */
+
+/** 云端文件名。云端按「插件 + 文件名」存版本历史，改名等于换一份新备份。 */
+export const CLOUD_FILE = 'watchlist.json'
+
+/** 载荷版本号：将来字段变了靠它识别，云端版本历史才读得懂。 */
+export const CLOUD_SCHEMA = 1
+
+/**
+ * 自动备份防抖窗口。
+ *
+ * **不能「改动即上传」**：连点、批量删会产生一串版本，而还原默认取最新版——
+ * 用户把列表清空的这个动作会被自己备份成最新版，紧接着点「还原」拿回来的就是空的。
+ * 静默 10 秒再上传，一串连续编辑只落一个版本。
+ */
+export const CLOUD_DEBOUNCE_MS = 10_000
+
+/** 本地还原前快照保留份数（只在本地，不占云端配额）。 */
+const SNAPSHOT_KEEP = 10
+
+/** DSH 数据根目录：与宿主保持一致（DSH_HOME 优先，兜底 ~/.xsh）。 */
+function dshHome() {
+  return process.env.DSH_HOME ?? join(homedir(), '.xsh')
+}
+
+/** 还原前快照落到插件自己的目录，绝不往宿主的 storages/ 里塞无关文件。 */
+function snapshotDir() {
+  return join(dshHome(), 'plugin-data', 'stock-ticker', '.before-restore')
+}
+
+/**
+ * 云端载荷：**只放业务数据，不放时间戳**。
+ *
+ * 服务端按内容 SHA-256 去重，混进 `savedAt` / 随机 id 之类的「每次都变」的字段，
+ * 去重就永远失效——点一次备份多一个版本，10 个版本的历史很快被挤光。
+ * 备份时间由云端的版本记录提供，不需要自己写进内容里。
+ */
+export function cloudPayload(settings) {
+  return {
+    kind: 'stock-ticker.watchlist',
+    schema: CLOUD_SCHEMA,
+    settings: {
+      symbols: [...(settings?.symbols ?? [])],
+      pollSeconds: settings?.pollSeconds,
+      enabled: settings?.enabled,
+    },
+  }
+}
+
+/**
+ * 把云端读回的内容解析成设置（宽容：认带信封的，也认裸 settings）。
+ * 返回 `{ ok: true, settings }` 或 `{ ok: false, reason }`。
+ */
+export function settingsFromCloudPayload(json) {
+  const raw = json && typeof json === 'object' && json.settings && typeof json.settings === 'object'
+    ? json.settings
+    : json
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, reason: '云端内容不是可识别的自选股备份（结构不符）' }
+  }
+  if (!Array.isArray(raw.symbols)) {
+    return { ok: false, reason: '云端内容缺少 symbols 字段（不是本插件的备份？）' }
+  }
+  return { ok: true, settings: normalizeSettings(raw) }
+}
+
+/** 云端错误翻成人话（错误码口径见 dsh-xrxs-cloud 说明书第八节）。 */
+export function cloudMessage(error) {
+  const code = String(error?.code ?? '')
+  if (code === 'NOT_AUTHORIZED') {
+    return '缺少「AI 中台令牌」：请在「薪人薪事令牌」插件完成 AI 中台授权（普通业务授权不算）'
+  }
+  if (code === 'STORAGE_NOT_CONFIGURED') return '云端存储未配置，请联系管理员'
+  if (code === 'PLUGIN_DATA_QUOTA_EXCEEDED') return '云端配额已满（100MB），请到「设置 → 薪云」清理旧备份'
+  if (code === 'PLUGIN_DATA_TOO_LARGE') return '备份内容超过单文件 10MB 上限'
+  if (code === 'PLUGIN_DATA_SUFFIX_DENIED') return '云端不接受这种文件类型'
+  if (code === 'TIMEOUT') return '云端请求超时，请稍后重试'
+  if (code === 'NETWORK') return '无法连接云端，请检查网络后重试'
+  const message = error?.message ?? (error === undefined || error === null ? '' : String(error))
+  return message === '' ? '云备份失败' : message
 }
 
 /** 收盘后延迟复核：收盘价由 15:00 的集合竞价撮合，接口落库要到 15:00:0x 才更新。 */
@@ -370,6 +457,8 @@ function applyUnsafe(ctx, config) {
     retryAt: 0, // 早于此时刻不再发起请求（失败退避窗口）
     storageError: null,
     rpcError: null,
+    cloudLast: null, // 最近一次成功备份 { version, savedAt, deduped }
+    cloudError: null, // 最近一次云端错误（人话），仅供 UI 展示
   }
 
   // ---- 设置持久化（storageDomain 可选能力；patch 层 config 仅作首次初始值） ----
@@ -399,6 +488,9 @@ function applyUnsafe(ctx, config) {
           } catch (error) {
             state.storageError = error?.message ?? String(error)
           }
+          // 本地设置读完了，云端才有可能拿到「真正在用的列表」做首次补传。
+          storageLoaded = true
+          maybeSeedCloud()
         }).catch((error) => {
           state.storageError = error?.message ?? String(error)
         })
@@ -423,6 +515,235 @@ function applyUnsafe(ctx, config) {
       return { persisted: false, note: `设置写入失败：${state.storageError}` }
     }
   }
+
+  /* ------------------------------------------------------------------------ */
+  /* 云备份（薪云）：本地为主、云端为副本，云挂了本地功能必须照常             */
+  /* ------------------------------------------------------------------------ */
+
+  /** 云端句柄。null = 薪云插件没装/没就绪，此时所有云操作都直接返回「不可用」。 */
+  let cloud = null
+  let cloudTimer = null
+  let cloudSeeded = false
+  let storageLoaded = false
+
+  function noteCloudError(error) {
+    state.cloudError = cloudMessage(error)
+  }
+
+  /** 上传当前设置。**失败只记日志，绝不往上抛**——本地已经存好了，业务算成功。 */
+  async function writeCloud(target) {
+    if (cloud === null) {
+      return { ok: false, code: 'CLOUD_UNAVAILABLE', message: '云备份服务未就绪（薪云插件未启用）' }
+    }
+    try {
+      const result = await cloud.saveJson(CLOUD_FILE, cloudPayload(target))
+      state.cloudError = null
+      state.cloudLast = {
+        version: result?.version ?? null,
+        savedAt: result?.savedAt ?? null,
+        deduped: result?.deduped === true,
+      }
+      return { ok: true, ...state.cloudLast }
+    } catch (error) {
+      noteCloudError(error)
+      return { ok: false, code: error?.code ?? 'CLOUD_FAILED', message: cloudMessage(error) }
+    }
+  }
+
+  /**
+   * 改动后延迟备份（防抖）。
+   *
+   * 两条硬规则：① 一串连续编辑只落一个版本（防抖窗口内重置计时器）；
+   * ② **空列表不自动备份**——清空是误操作的概率远高于本意，自动存成最新版等于
+   * 把云端的好数据顶掉，而还原默认取最新版，用户就再也回不去了。
+   * 用户主动点「备份到云端」时才允许存空（manualCloudBackup）。
+   */
+  function scheduleCloudBackup() {
+    if (cloud === null) return
+    if (cloudTimer !== null) clearTimeout(cloudTimer)
+    cloudTimer = setTimeout(() => {
+      cloudTimer = null
+      if (state.settings.symbols.length === 0) return
+      void writeCloud(state.settings).then((result) => {
+        if (!result.ok) bootLog(`cloud: auto backup failed ${result.code ?? ''} ${result.message ?? ''}`)
+      })
+    }, CLOUD_DEBOUNCE_MS)
+    // 待处理的备份不该拖住宿主退出。
+    if (typeof cloudTimer.unref === 'function') cloudTimer.unref()
+  }
+
+  /** 用户主动「备份到云端」：允许存空列表（明确意图），但会回一句提醒。 */
+  async function manualCloudBackup() {
+    const result = await writeCloud(state.settings)
+    if (!result.ok) return result
+    const notes = []
+    notes.push(result.deduped ? '内容与云端最新版一致，没有新增版本' : `已备份到云端（v${result.version ?? '?'}）`)
+    if (state.settings.symbols.length === 0) notes.push('当前列表为空，这份备份在还原时会被拦下')
+    return { ...result, note: notes.join(' · ') }
+  }
+
+  /** 云端状态（**不联网**，读缓存 + 句柄可用性；供设置页低成本轮询）。 */
+  function cloudInfo() {
+    return {
+      available: cloud !== null,
+      fileName: CLOUD_FILE,
+      debounceSeconds: Math.round(CLOUD_DEBOUNCE_MS / 1000),
+      autoPending: cloudTimer !== null,
+      last: state.cloudLast,
+      localSymbols: state.settings.symbols.length,
+      error: state.cloudError,
+      reason: cloud === null ? '云备份服务未就绪（薪云插件未启用）' : null,
+    }
+  }
+
+  /** 云端版本历史（会联网）：只有用户点开「从云端还原」时才拉。 */
+  async function cloudVersions() {
+    if (cloud === null) {
+      return { ok: false, code: 'CLOUD_UNAVAILABLE', message: '云备份服务未就绪（薪云插件未启用）', versions: [] }
+    }
+    try {
+      const versions = await cloud.versions(CLOUD_FILE)
+      return { ok: true, versions: Array.isArray(versions) ? versions : [] }
+    } catch (error) {
+      // 云端还没有这个文件：首次使用属正常，不算错误。
+      if (error?.code === 'PLUGIN_DATA_NOT_FOUND') return { ok: true, versions: [] }
+      noteCloudError(error)
+      return { ok: false, code: error?.code ?? 'CLOUD_FAILED', message: cloudMessage(error), versions: [] }
+    }
+  }
+
+  /** 读某个云端版本，只做预览（不写本地）。省略版本 = 最新版。 */
+  async function previewCloudVersion(version) {
+    if (cloud === null) {
+      return { ok: false, code: 'CLOUD_UNAVAILABLE', message: '云备份服务未就绪（薪云插件未启用）' }
+    }
+    try {
+      const loaded = await cloud.loadJson(CLOUD_FILE, version === undefined || version === null ? undefined : { version })
+      const parsed = settingsFromCloudPayload(loaded?.json)
+      if (!parsed.ok) {
+        return { ok: false, code: 'INVALID_BACKUP', message: parsed.reason, version: loaded?.version ?? null }
+      }
+      return {
+        ok: true,
+        version: loaded?.version ?? null,
+        savedAt: loaded?.savedAt ?? null,
+        size: loaded?.size ?? null,
+        count: parsed.settings.symbols.length,
+        symbols: parsed.settings.symbols,
+        pollSeconds: parsed.settings.pollSeconds,
+        enabled: parsed.settings.enabled,
+      }
+    } catch (error) {
+      noteCloudError(error)
+      return { ok: false, code: error?.code ?? 'CLOUD_FAILED', message: cloudMessage(error) }
+    }
+  }
+
+  /**
+   * 覆盖本地设置前，先把现状另存一份到本地快照目录。
+   *
+   * 云端版本历史本身也是保险，但用户误点还原时最想要的是「刚才那一眼」——
+   * 本地快照不占云端配额、不用联网，取回最快。失败不阻断还原。
+   */
+  async function snapshotLocalSettings() {
+    try {
+      const dir = snapshotDir()
+      await mkdir(dir, { recursive: true })
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const file = join(dir, `${stamp}-${CLOUD_FILE}`)
+      await writeFile(file, JSON.stringify(cloudPayload(state.settings), null, 2), { mode: 0o600 })
+      void pruneSnapshots(dir)
+      return file
+    } catch {
+      return undefined
+    }
+  }
+
+  async function pruneSnapshots(dir) {
+    try {
+      const names = (await readdir(dir)).filter((name) => name.endsWith(`-${CLOUD_FILE}`)).sort()
+      const extra = names.slice(0, Math.max(0, names.length - SNAPSHOT_KEEP))
+      for (const name of extra) await unlink(join(dir, name)).catch(() => {})
+    } catch {
+      // 清理失败无所谓，下次还原再清。
+    }
+  }
+
+  /** 用户确认的还原：先预览校验，再落本地快照，最后走正常的保存链路热生效。 */
+  async function restoreFromCloud(version) {
+    const preview = await previewCloudVersion(version)
+    if (!preview.ok) return preview
+    if (preview.count === 0) {
+      return {
+        ok: false,
+        code: 'EMPTY_BACKUP',
+        version: preview.version,
+        message: '这份备份里没有自选股，已取消还原（避免把空列表还原回来）',
+      }
+    }
+    const backupPath = await snapshotLocalSettings()
+    const applied = await saveSettings({
+      symbols: preview.symbols,
+      pollSeconds: preview.pollSeconds,
+      enabled: preview.enabled,
+    })
+    return {
+      ok: true,
+      version: preview.version,
+      savedAt: preview.savedAt,
+      count: preview.count,
+      backupPath,
+      settings: applied.settings,
+      note: applied.note,
+    }
+  }
+
+  /**
+   * 首次接入补一次备份：云端还没有本插件的备份、本地已有自选股时上传一次。
+   *
+   * 没有这一步，只在「改动后」备份的话，用户装上新版本但还没动过设置就换机，
+   * 云端是空的、历史数据也没了。
+   */
+  async function seedCloudBackup() {
+    if (cloud === null) return
+    if (state.settings.symbols.length === 0) return
+    try {
+      const { files } = await cloud.list()
+      if (Array.isArray(files) && files.some((file) => file?.fileName === CLOUD_FILE)) return
+      const result = await writeCloud(state.settings)
+      bootLog(`cloud: seed first backup ${result.ok ? `v${result.version ?? '?'}` : `failed ${result.code ?? ''}`}`)
+    } catch (error) {
+      noteCloudError(error)
+    }
+  }
+
+  /** 只有在「本地设置已读完 + 云端句柄就绪」时才补传，避免把 patch 初始值当成用户数据。 */
+  function maybeSeedCloud() {
+    if (cloudSeeded || !storageLoaded || cloud === null) return
+    cloudSeeded = true
+    void seedCloudBackup()
+  }
+
+  // ⚠️ 必须走 inject：薪云插件在 profile 的 bundle 列表里排在最后，本插件 apply 时
+  // `ctx.cloud` 还不存在，直接访问会拿到 undefined。
+  step('cloud', () => {
+    if (typeof ctx.inject !== 'function') {
+      bootLog('cloud: ctx.inject unavailable, skip cloud backup')
+      return
+    }
+    ctx.inject(['cloud'], (cloudCtx) => {
+      try {
+        cloud = cloudCtx.cloud.for(cloudCtx, { pluginKey: 'stock-ticker' })
+        state.cloudError = null
+        bootLog(`cloud: store ready (${cloud.pluginKey ?? 'stock-ticker'})`)
+        maybeSeedCloud()
+      } catch (error) {
+        // 拿不到句柄只降级：本地功能照常。
+        state.cloudError = cloudMessage(error)
+        bootLog(`cloud: store unavailable ${error?.stack ?? String(error)}`)
+      }
+    })
+  })
 
   function appliedSettings() {
     return {
@@ -660,6 +981,8 @@ function applyUnsafe(ctx, config) {
     // 热应用后立即取一次快照，避免 UI 空窗。
     await pollOnce().catch(() => {})
     const persistResult = await persistSettings(next)
+    // 云端只做延迟备份：本地写成功即业务成功，云备份成败不影响这次保存的返回值。
+    scheduleCloudBackup()
     return { ok: true, settings: appliedSettings(), ...persistResult }
   }
 
@@ -689,6 +1012,21 @@ function applyUnsafe(ctx, config) {
             return Response.json({ ok: true, value: await saveSettings(payload) })
           } catch (error) {
             return Response.json({ ok: false, error: { code: 'save-failed', message: error?.message ?? String(error) } }, { status: 500 })
+          }
+        // ---- 云备份（薪云）：状态 / 手动备份 / 版本列表 / 预览 / 还原 ----
+        case 'cloud':
+          return Response.json({ ok: true, value: cloudInfo() })
+        case 'backup':
+          return Response.json({ ok: true, value: await manualCloudBackup() })
+        case 'cloudVersions':
+          return Response.json({ ok: true, value: await cloudVersions() })
+        case 'cloudPreview':
+          return Response.json({ ok: true, value: await previewCloudVersion(payload?.version) })
+        case 'restore':
+          try {
+            return Response.json({ ok: true, value: await restoreFromCloud(payload?.version) })
+          } catch (error) {
+            return Response.json({ ok: false, error: { code: 'restore-failed', message: error?.message ?? String(error) } }, { status: 500 })
           }
       default:
         return Response.json({ ok: false, error: { code: 'method-not-found', message: `未知方法 ${endpoint ?? '(empty)'}` } }, { status: 404 })
@@ -731,11 +1069,13 @@ function applyUnsafe(ctx, config) {
         '管理 DSH 自选行情悬浮条（stock-ticker 插件）。action=list 列出自选股与最新快照；'
         + 'action=add 添加一只股票（涨乐校验名称，symbol 形如 600519 / sh600519 / 00700 / AAPL）；'
         + 'action=remove 移除一只股票；action=set_interval 设置盘中刷新秒数（1-120）；'
-        + 'action=set_enabled 开关行情显示。修改会持久化并热生效。',
+        + 'action=set_enabled 开关行情显示；'
+        + 'action=cloud_status 查云备份状态（薪云 dsh-xrxs-cloud）；'
+        + 'action=backup 立即把自选股备份到云端。修改会持久化并热生效。',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['list', 'add', 'remove', 'set_interval', 'set_enabled'], description: '操作类型' },
+          action: { type: 'string', enum: ['list', 'add', 'remove', 'set_interval', 'set_enabled', 'cloud_status', 'backup'], description: '操作类型' },
           symbol: { type: 'string', description: '股票代码（add/remove 必填）' },
           pollSeconds: { type: 'integer', description: '盘中刷新间隔秒数（set_interval 必填，1-120）' },
           enabled: { type: 'boolean', description: '是否启用（set_enabled 必填）' },
@@ -772,6 +1112,10 @@ function applyUnsafe(ctx, config) {
             return saveSettings({ ...current, pollSeconds: args.pollSeconds })
           case 'set_enabled':
             return saveSettings({ ...current, enabled: args.enabled })
+          case 'cloud_status':
+            return { ok: true, cloud: cloudInfo(), versions: (await cloudVersions()).versions ?? [] }
+          case 'backup':
+            return manualCloudBackup()
           default:
             return { ok: false, error: `未知操作 ${args.action}` }
         }
@@ -786,6 +1130,12 @@ function applyUnsafe(ctx, config) {
       clearTimeout(closeSettleTimer)
       closeSettleTimer = null
     }
+    // 卸载时丢掉待处理的云端备份：定时器已经在跑的话，让它在卸载后无事可做。
+    if (cloudTimer !== null) {
+      clearTimeout(cloudTimer)
+      cloudTimer = null
+    }
+    cloud = null
   }
 }
 

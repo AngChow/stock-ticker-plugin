@@ -23,6 +23,7 @@
 - **常驻悬浮胶囊**：挂在 `shell.overlay`，任何页面都看得见，可折叠；位置与间距与 DSH 头部按钮行对齐。
 - **展开面板**：点击胶囊展开完整列表，显示名称、代码、现价、涨跌幅，并标注当前交易阶段（盘前 / 盘中 / 午休 / 收盘 / 休市）。
 - **设置页**：`插件 → 自选行情 → 配置` 里管理股票列表、刷新间隔、总开关，保存即热生效并持久化（重启不丢）。
+- **云备份 / 还原**：同一屏里可把自选股备份到云端（依赖 `dsh-xrxs-cloud` 薪云插件），换电脑或重装后按版本还原；改动后 10 秒自动备份（空列表不自动备份，防止误清空顶掉云端好数据），还原前自动把当前列表另存到本地 `.before-restore/`。
 - **对话内管理**：直接跟 Agent 说「帮我加一只茅台」「刷新改成 5 秒」，会调用 `stock_ticker_manage` 工具。
 - **红涨绿跌**：A 股配色，深色主题下自动换成更亮的红绿。
 - **交易时段感知**：Asia/Shanghai 周一至周五 09:30–11:30、13:00–15:00 视为盘中轮询；午休、盘前只取一次快照。
@@ -85,15 +86,48 @@ plugin_manager(action=install_bundle, target=link:/绝对路径/stock-ticker-plu
 
 `HT_APIKEY`（**可选**）从 `~/.htsc-skills/config` 读取，仅驻留内存，不落盘、不打印；读不到时自动跳过涨乐兜底，不做任何提示阻塞。
 
+## 云备份（薪云）
+
+自选股会被备份到云端，换机器 / 重装后不用重新录一遍。能力由 `dsh-xrxs-cloud`（薪云）提供，本插件只调 `ctx.cloud`，**不接触任何云端地址与密钥**；归属由服务端按「薪人薪事令牌」的 AI 中台令牌解析。
+
+| 行为 | 时机 | 说明 |
+| --- | --- | --- |
+| 自动备份 | 改动设置后 **10 秒**（防抖） | 一串连续编辑只落一个版本；**列表为空时跳过**，避免误清空把云端好数据顶掉 |
+| 首次补传 | 插件启动、本地已读完且云端还没有备份 | 老用户装上新版本、还没动过设置就换机，也能拿到历史列表 |
+| 手动备份 | 设置页「备份到云端」 | 允许存空列表（明确意图），但会提示这份在还原时会被拦下 |
+| 还原 | 设置页「从云端还原」→ 选版本 → 确认 | 先预览该版本里有几只股票，空备份不允许还原；覆盖前把当前列表另存到 `~/.xsh/plugin-data/stock-ticker/.before-restore/`（保留最近 10 份） |
+
+云端文件固定为 `watchlist.json`，载荷里**只有业务数据、不含时间戳**——服务端按内容 SHA-256 去重，混进 `savedAt` 会让去重永远失效、点一次备份多一个版本。云端版本上限（每文件 10 个 / 每用户每插件 100MB）由薪云管理。
+
+**降级**：薪云没装、没有 AI 中台令牌、断网、云端故障——本地功能一律照常，只在设置页显示一句不可用原因。云备份是增强，不是前置条件。
+
+对外 HTTP 方法（`POST /api/stock-ticker`，与设置页同一套 RPC 信封）：
+
+| method | 用途 |
+| --- | --- |
+| `cloud` | 云状态（**不联网**，读宿主缓存，可低成本轮询） |
+| `backup` | 立即备份到云端 |
+| `cloudVersions` | 云端版本列表（联网） |
+| `cloudPreview` | 预览某版本（payload `{ version }`，省略取最新） |
+| `restore` | 还原某版本（payload `{ version }`） |
+
+Agent 侧对应 `stock_ticker_manage` 的 `cloud_status` / `backup` 两个 action。
+
 ## 开发
 
 ```bash
-# 单元测试（引擎 + Client 冒烟，共 23 项）
+# 单元测试（引擎 + Client 冒烟 + 云备份，共 37 项）
 node --test tests/
 
 # 语法检查
 node --check index.js && node --check client.js
+
+# 云备份端到端自测（⚠️ 会打真实云端、用真实 AI 中台令牌，并清空该插件的云端版本历史，
+# 所以不进 tests/、不随 npm test 跑；手动执行，只在本机本人账号下跑）
+node scripts/cloud-e2e.mjs
 ```
+
+`scripts/cloud-e2e.mjs` 的做法：把 `dsh-xrxs-cloud` 与 `stock-ticker` 两个插件的 `apply` 跑在同一个假 Cordis ctx 上，再直接调 `/api/stock-ticker` 的 RPC handler，因此覆盖的是「插件代码 → 云备份服务 → 平台接口」整条链路，不需要浏览器与登录态。
 
 > 本插件是纯 JS，没有编译步骤：`lib/` 就是源码而不是构建产物，`prepack` 只跑一次语法校验，因此 `npm pack` 出来的包始终与工作区一致。
 
@@ -108,12 +142,17 @@ lib/
   quotes-tencent.js 腾讯行情抓取与 GBK 解码
   zhangle.js        涨乐 queryIndicator 校验
 locale/             中英文文案
-tests/              引擎单测 + Client 冒烟（node --test）
+tests/              引擎单测 + Client 冒烟 + 云备份（node --test）
+scripts/
+  cloud-e2e.mjs     云备份端到端自测（打真实云端，手动跑）
 ```
 
 ### 踩坑备忘
 
 - **Client 半区必须声明 `inject: ['slots', 'locale']`**。Client 侧 Cordis 与 Host 一样有 inject 门控，未声明就访问 `ctx.slots` 会抛 `cannot get property "slots" without inject`，导致 client entry 变 failed、宿主 renderer 启动检查失败（整个 App 起不来）。
+- **消费 `ctx.cloud` 必须走 `ctx.inject(['cloud'], ...)`**。薪云插件在 profile 的 bundle 列表里排在最后，本插件 `apply()` 执行时 `ctx.cloud` 还是 undefined，直接访问会让插件崩掉。`pluginKey` 显式传包名 `stock-ticker`（不要用数据目录名）。
+- **云端载荷里绝不能放时间戳 / 随机 id**。服务端按内容 SHA-256 去重，混进 `savedAt` 就永远不去重；`scripts/cloud-e2e.mjs` 里有一条「同样内容连存两次必须 deduped」的断言守这个。
+- **还原不能默认取最新版就覆盖**。用户清空的列表如果是「最新版」，还原等于把事故现场搬回来；所以这里是「自动备份跳过空列表 + 还原先预览该版本的股票数 + 空备份直接拦下 + 覆盖前落本地快照」。
 - **主题切换用 `body[data-ds-dark-theme]`，不要用 `@media (prefers-color-scheme: dark)`**。DSH 的主题是应用内设置，未必与系统外观一致。
 
 ### 已知限制

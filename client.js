@@ -50,6 +50,32 @@ window.__ModuleLoader__.load({
       'settings.rpcMissing': '宿主未提供行情服务（插件可能未激活）',
       'settings.source.zhangle': '涨乐',
       'settings.source.tencent': '腾讯',
+      // ---- 云备份（薪云 dsh-xrxs-cloud） ----
+      'cloud.title': '云备份',
+      'cloud.desc': '通过「薪云」把自选股存一份到云端：换电脑或重装后可以还原回来。',
+      'cloud.badgeReady': '自动备份已开',
+      'cloud.badgeOff': '不可用',
+      'cloud.statusNever': '云端暂无备份',
+      'cloud.statusLast': '上次备份 {time}',
+      'cloud.statusVersion': '云端 {n} 个版本',
+      'cloud.statusDeduped': '内容未变',
+      'cloud.statusPending': '改动已记录，{s} 秒后自动备份',
+      'cloud.autoHint': '改动后 {s} 秒自动备份，列表为空时不自动备份',
+      'cloud.backup': '备份到云端',
+      'cloud.backingUp': '备份中…',
+      'cloud.restore': '从云端还原',
+      'cloud.loading': '读取云端…',
+      'cloud.noVersions': '云端还没有可还原的版本，先点「备份到云端」',
+      'cloud.pickTitle': '选一个版本还原',
+      'cloud.previewCount': '这份含 {n} 只：{symbols}',
+      'cloud.previewEmpty': '这份是空的（还原会被拦下）',
+      'cloud.confirmRestore': '确认还原',
+      'cloud.restoring': '还原中…',
+      'cloud.cancel': '取消',
+      'cloud.restoreWarn': '还原会覆盖当前自选股；现有列表会先另存一份到本地，误操作可以找回。',
+      'cloud.restoreDone': '已还原到 {time} 的版本',
+      'cloud.restoreSaved': '原数据已另存',
+      'cloud.unavailable': '云备份不可用',
     }
     const en = {
       'meta.title': 'Stock Ticker',
@@ -82,6 +108,31 @@ window.__ModuleLoader__.load({
       'settings.rpcMissing': 'Quote service unavailable (plugin inactive?)',
       'settings.source.zhangle': 'ZL',
       'settings.source.tencent': 'TX',
+      'cloud.title': 'Cloud backup',
+      'cloud.desc': 'Backs up your watchlist to the cloud via 薪云 — restore it after switching machines or reinstalling.',
+      'cloud.badgeReady': 'auto backup on',
+      'cloud.badgeOff': 'unavailable',
+      'cloud.statusNever': 'no cloud backup yet',
+      'cloud.statusLast': 'last backup {time}',
+      'cloud.statusVersion': '{n} versions in cloud',
+      'cloud.statusDeduped': 'no change',
+      'cloud.statusPending': 'change queued — backups in {s}s',
+      'cloud.autoHint': 'backups {s}s after a change; empty lists are skipped',
+      'cloud.backup': 'Back up to cloud',
+      'cloud.backingUp': 'backing up…',
+      'cloud.restore': 'Restore from cloud',
+      'cloud.loading': 'loading cloud…',
+      'cloud.noVersions': 'No restorable version yet — back up first',
+      'cloud.pickTitle': 'Pick a version to restore',
+      'cloud.previewCount': 'this one has {n}: {symbols}',
+      'cloud.previewEmpty': 'this one is empty (restore blocked)',
+      'cloud.confirmRestore': 'Restore',
+      'cloud.restoring': 'restoring…',
+      'cloud.cancel': 'Cancel',
+      'cloud.restoreWarn': 'Restoring overwrites the current watchlist; the current list is saved locally first.',
+      'cloud.restoreDone': 'Restored the version from {time}',
+      'cloud.restoreSaved': 'previous data saved to',
+      'cloud.unavailable': 'Cloud backup unavailable',
     }
 
     // ---- RPC（与 dsh-client-connection 的信封一致） ----
@@ -191,6 +242,28 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
 .stk-switch[aria-checked="true"]::after { left: 16px; }
 .stk-note { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .stk-note-err { color: var(--dsw-alias-state-error-primary); font-size: 12px; }
+/* ---- 云备份 ---- */
+.stk-cloud { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1); }
+.stk-cloud-head { display: flex; align-items: center; gap: 8px; }
+.stk-cloud-title { font-weight: 600; font-size: 12.5px; color: var(--dsw-alias-label-primary); }
+.stk-cloud-badge { margin-left: auto; font-size: 10.5px; padding: 1px 8px; border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); }
+.stk-cloud-badge.off { color: var(--dsw-alias-state-warn-primary); }
+.stk-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.stk-vers { display: flex; flex-direction: column; border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px; overflow: hidden; background: var(--dsw-alias-bg-base); }
+.stk-ver { display: flex; align-items: center; gap: 10px; padding: 6px 10px; cursor: pointer; font-size: 12px; }
+.stk-ver + .stk-ver { border-top: 1px solid var(--dsw-alias-border-l1); }
+.stk-ver:hover { background: var(--dsw-alias-bg-layer-1); }
+.stk-ver[data-active="true"] { background: var(--dsw-alias-bg-layer-2); }
+.stk-ver-v { font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); min-width: 32px; }
+.stk-ver-time { color: var(--dsw-alias-label-primary); }
+.stk-ver-size { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.stk-preview { font-size: 11.5px; line-height: 1.6; color: var(--dsw-alias-label-secondary);
+  word-break: break-all; }
+.stk-preview-empty { color: var(--dsw-alias-state-warn-primary); }
 `
 
     function colorClass(pct) {
@@ -209,6 +282,27 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
     function formatPrice(price) {
       if (price === null || price === undefined || Number.isNaN(price)) return '—'
       return price.toFixed(2)
+    }
+
+    /** 备份时间：云端给的是 ISO 串或毫秒时间戳，两种都认；解析不出来就原样显示。 */
+    function formatTime(value) {
+      if (value === null || value === undefined || value === '') return '—'
+      const date = typeof value === 'number' ? new Date(value) : new Date(String(value))
+      if (Number.isNaN(date.getTime())) return String(value)
+      const pad = n => String(n).padStart(2, '0')
+      const md = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+      const hm = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+      return date.getFullYear() === new Date().getFullYear()
+        ? `${md} ${hm}`
+        : `${date.getFullYear()}-${md} ${hm}`
+    }
+
+    function formatSize(bytes) {
+      const size = Number(bytes)
+      if (!Number.isFinite(size) || size <= 0) return ''
+      if (size < 1024) return `${size} B`
+      if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+      return `${(size / 1024 / 1024).toFixed(1)} MB`
     }
 
     /** 每秒拉一次快照（引擎侧内存直读，开销可忽略）。 */
@@ -315,12 +409,24 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
       const [resolving, setResolving] = React.useState(false)
       const [note, setNote] = React.useState(null)
       const [saveError, setSaveError] = React.useState(null)
+      // ---- 云备份（薪云）。host 侧一句 cloud 状态是内存直读，不联网，可低成本轮询 ----
+      const [cloud, setCloud] = React.useState(null)
+      const [cloudBusy, setCloudBusy] = React.useState(null) // 'backup' | 'versions' | 'restore'
+      const [cloudNote, setCloudNote] = React.useState(null)
+      const [cloudError, setCloudError] = React.useState(null)
+      const [restoreOpen, setRestoreOpen] = React.useState(false)
+      const [versions, setVersions] = React.useState(null) // null = 还没拉过
+      const [pickedVersion, setPickedVersion] = React.useState(null)
+      const [pickedPreview, setPickedPreview] = React.useState(null)
 
       React.useEffect(() => {
         let alive = true
         rpc('settings').then(value => { if (alive) setSettings(value.settings) }).catch(() => {})
+        void rpc('cloud').then(value => { if (alive) setCloud(value) }).catch(() => {})
         const timer = setInterval(() => {
           rpc('snapshot').then(value => { if (alive) setSnapshot(value) }).catch(() => {})
+          // 云端状态跟着快照一起刷新：自动备份落地后（防抖 10s）不用手动刷新就能看到。
+          rpc('cloud').then(value => { if (alive) setCloud(value) }).catch(() => {})
         }, 3000)
         return () => { alive = false; clearInterval(timer) }
       }, [])
@@ -362,6 +468,182 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
       function removeSymbol(code) {
         const symbols = (settings?.symbols ?? []).filter(item => item !== code)
         void save({ symbols, pollSeconds: settings.pollSeconds, enabled: settings.enabled })
+      }
+
+      // ---- 云备份动作 ----
+
+      const refreshCloud = async () => {
+        try {
+          const info = await rpc('cloud')
+          setCloud(info)
+          return info
+        } catch {
+          return null
+        }
+      }
+
+      const cloudAvailable = cloud?.available === true
+
+      async function loadVersions() {
+        setVersions(null)
+        setCloudError(null)
+        try {
+          const result = await rpc('cloudVersions')
+          if (!result?.ok) {
+            setVersions([])
+            setCloudError(`${t('cloud.unavailable')}：${result?.message ?? ''}`)
+            return []
+          }
+          const list = result.versions ?? []
+          setVersions(list)
+          // 默认选中最新版并预览——还原前一定要让用户看清「这份里有什么」。
+          const latest = list.length > 0 ? list[0].version : null
+          setPickedVersion(latest)
+          if (latest !== null) void pickVersion(latest)
+          return list
+        } catch (error) {
+          setVersions([])
+          setCloudError(error?.message ?? String(error))
+          return []
+        }
+      }
+
+      async function pickVersion(version) {
+        setPickedVersion(version)
+        setPickedPreview(null)
+        try {
+          const result = await rpc('cloudPreview', { version })
+          setPickedPreview(result)
+        } catch (error) {
+          setPickedPreview({ ok: false, message: error?.message ?? String(error) })
+        }
+      }
+
+      async function doBackup() {
+        if (cloudBusy) return
+        setCloudBusy('backup')
+        setCloudNote(null)
+        setCloudError(null)
+        try {
+          const result = await rpc('backup')
+          if (!result?.ok) {
+            setCloudError(`${t('cloud.unavailable')}：${result?.message ?? ''}`)
+            return
+          }
+          setCloudNote(result.note ?? null)
+          if (restoreOpen) await loadVersions()
+        } catch (error) {
+          setCloudError(error?.message ?? String(error))
+        } finally {
+          setCloudBusy(null)
+          void refreshCloud()
+        }
+      }
+
+      function toggleRestore() {
+        if (restoreOpen) {
+          setRestoreOpen(false)
+          setVersions(null)
+          setPickedPreview(null)
+          return
+        }
+        setRestoreOpen(true)
+        setCloudNote(null)
+        setCloudBusy('versions')
+        void loadVersions().finally(() => setCloudBusy(null))
+      }
+
+      async function doRestore() {
+        if (cloudBusy || pickedVersion === null) return
+        setCloudBusy('restore')
+        setCloudNote(null)
+        setCloudError(null)
+        try {
+          const result = await rpc('restore', { version: pickedVersion })
+          if (!result?.ok) {
+            setCloudError(`${t('cloud.unavailable')}：${result?.message ?? ''}`)
+            return
+          }
+          if (result.settings) setSettings(result.settings)
+          const done = t('cloud.restoreDone').replace('{time}', formatTime(result.savedAt))
+          setCloudNote(result.backupPath ? `${done} · ${t('cloud.restoreSaved')} ${result.backupPath}` : done)
+          setRestoreOpen(false)
+          setVersions(null)
+          setPickedPreview(null)
+        } catch (error) {
+          setCloudError(error?.message ?? String(error))
+        } finally {
+          setCloudBusy(null)
+          void refreshCloud()
+        }
+      }
+
+      function cloudStatusLine() {
+        if (!cloud) return h('span', { className: 'stk-note' }, t('cloud.loading'))
+        if (!cloudAvailable) {
+          return h('span', { className: 'stk-note-err' },
+            `${t('cloud.unavailable')}：${cloud.reason ?? cloud.error ?? ''}`)
+        }
+        const parts = []
+        if (cloud.last?.savedAt) {
+          parts.push(t('cloud.statusLast').replace('{time}', formatTime(cloud.last.savedAt)))
+          if (cloud.last.deduped) parts.push(t('cloud.statusDeduped'))
+        } else if (cloud.last?.version) {
+          parts.push(`v${cloud.last.version}`)
+        } else {
+          parts.push(t('cloud.statusNever'))
+        }
+        if (Array.isArray(versions) && versions.length > 0) {
+          parts.push(t('cloud.statusVersion').replace('{n}', String(versions.length)))
+        }
+        if (cloud.autoPending) {
+          parts.push(t('cloud.statusPending').replace('{s}', String(cloud.debounceSeconds ?? 10)))
+        }
+        return h('span', { className: 'stk-note' }, parts.join(' · '))
+      }
+
+      function restorePanel() {
+        const nodes = [
+          h('span', { className: 'stk-note', key: 'pick' }, t('cloud.pickTitle')),
+          h('span', { className: 'stk-note', key: 'warn' }, t('cloud.restoreWarn')),
+        ]
+        if (cloudBusy === 'versions' || versions === null) {
+          nodes.push(h('span', { className: 'stk-note', key: 'loading' }, t('cloud.loading')))
+          return h(React.Fragment, null, ...nodes)
+        }
+        if (versions.length === 0) {
+          nodes.push(h('span', { className: 'stk-note', key: 'none' }, t('cloud.noVersions')))
+          return h(React.Fragment, null, ...nodes)
+        }
+        nodes.push(h('div', { className: 'stk-vers', key: 'list' }, versions.map(entry => h('div', {
+          className: 'stk-ver',
+          key: String(entry.version),
+          'data-active': pickedVersion === entry.version ? 'true' : 'false',
+          onClick: () => void pickVersion(entry.version),
+        },
+          h('span', { className: 'stk-ver-v' }, `v${entry.version}`),
+          h('span', { className: 'stk-ver-time' }, formatTime(entry.savedAt)),
+          h('span', { className: 'stk-ver-size' }, formatSize(entry.size)),
+        ))))
+        if (pickedPreview) {
+          nodes.push(pickedPreview.ok
+            ? h('span', { className: 'stk-preview', key: 'preview' },
+                t('cloud.previewCount')
+                  .replace('{n}', String(pickedPreview.count))
+                  .replace('{symbols}', pickedPreview.symbols.join('、') || '—'))
+            : h('span', { className: 'stk-preview stk-preview-empty', key: 'preview-err' },
+                pickedPreview.message ?? t('cloud.unavailable')))
+        }
+        const blocked = pickedPreview?.ok !== true || (pickedPreview?.count ?? 0) === 0
+        nodes.push(h('div', { className: 'stk-actions', key: 'actions' },
+          h('button', {
+            className: 'stk-btn',
+            disabled: cloudBusy === 'restore' || blocked,
+            onClick: () => void doRestore(),
+          }, cloudBusy === 'restore' ? t('cloud.restoring') : t('cloud.confirmRestore')),
+          h('button', { className: 'stk-btn', onClick: toggleRestore }, t('cloud.cancel')),
+        ))
+        return h(React.Fragment, null, ...nodes)
       }
 
       const knownNames = new Map((snapshot?.quotes ?? []).map(quote => [quote.code, quote.name]))
@@ -415,6 +697,33 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
             'aria-checked': settings.enabled ? 'true' : 'false',
             onClick: () => void save({ ...settings, enabled: !settings.enabled }),
           }),
+        ),
+        // 云备份（薪云）：备份 / 还原就放在「设置股票」这一屏，不用去别处找
+        h('div', { className: 'stk-cloud' },
+          h('div', { className: 'stk-cloud-head' },
+            h('span', { className: 'stk-cloud-title' }, t('cloud.title')),
+            h('span', { className: `stk-cloud-badge${cloudAvailable ? '' : ' off'}` },
+              cloudAvailable ? t('cloud.badgeReady') : t('cloud.badgeOff')),
+          ),
+          h('span', { className: 'stk-note' }, t('cloud.desc')),
+          cloudStatusLine(),
+          h('div', { className: 'stk-actions' },
+            h('button', {
+              className: 'stk-btn',
+              disabled: !cloudAvailable || cloudBusy !== null,
+              onClick: () => void doBackup(),
+            }, cloudBusy === 'backup' ? t('cloud.backingUp') : t('cloud.backup')),
+            h('button', {
+              className: 'stk-btn',
+              disabled: !cloudAvailable || cloudBusy === 'restore',
+              onClick: toggleRestore,
+            }, restoreOpen ? t('cloud.cancel') : t('cloud.restore')),
+          ),
+          h('span', { className: 'stk-note' },
+            t('cloud.autoHint').replace('{s}', String(cloud?.debounceSeconds ?? 10))),
+          restoreOpen && restorePanel(),
+          cloudNote && h('span', { className: 'stk-note' }, cloudNote),
+          cloudError && h('span', { className: 'stk-note-err' }, cloudError),
         ),
         // 快照状态
         snapshot && h('span', { className: 'stk-note' },
