@@ -490,9 +490,13 @@ function applyUnsafe(ctx, config) {
           }
           // 本地设置读完了，云端才有可能拿到「真正在用的列表」做首次补传。
           storageLoaded = true
+          bootLog(`storage: loaded ${state.settings.symbols.length} symbols${state.storageError ? ` (error: ${state.storageError})` : ''}`)
           maybeSeedCloud()
         }).catch((error) => {
+          // 打不开存储域时本地仍是可用的（只是不持久化），但要留下原因：热更新换版本
+          // 时若旧实例还占着同一个域，open() 会失败，外观上只是「设置没保存」。
           state.storageError = error?.message ?? String(error)
+          bootLog(`storage: open failed ${error?.stack ?? String(error)}`)
         })
         return () => {
           disposed = true
@@ -706,14 +710,21 @@ function applyUnsafe(ctx, config) {
    */
   async function seedCloudBackup() {
     if (cloud === null) return
-    if (state.settings.symbols.length === 0) return
+    if (state.settings.symbols.length === 0) {
+      bootLog('cloud: seed skipped (no symbols)')
+      return
+    }
     try {
       const { files } = await cloud.list()
-      if (Array.isArray(files) && files.some((file) => file?.fileName === CLOUD_FILE)) return
+      if (Array.isArray(files) && files.some((file) => file?.fileName === CLOUD_FILE)) {
+        bootLog('cloud: seed skipped (cloud already has a backup)')
+        return
+      }
       const result = await writeCloud(state.settings)
-      bootLog(`cloud: seed first backup ${result.ok ? `v${result.version ?? '?'}` : `failed ${result.code ?? ''}`}`)
+      bootLog(`cloud: seed first backup ${result.ok ? `v${result.version ?? '?'}` : `failed ${result.code ?? ''} ${result.message ?? ''}`}`)
     } catch (error) {
       noteCloudError(error)
+      bootLog(`cloud: seed failed ${cloudMessage(error)}`)
     }
   }
 
