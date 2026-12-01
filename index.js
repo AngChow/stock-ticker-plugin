@@ -491,7 +491,7 @@ function applyUnsafe(ctx, config) {
           // 本地设置读完了，云端才有可能拿到「真正在用的列表」做首次补传。
           storageLoaded = true
           bootLog(`storage: loaded ${state.settings.symbols.length} symbols${state.storageError ? ` (error: ${state.storageError})` : ''}`)
-          maybeSeedCloud()
+          maybeSyncCloud()
         }).catch((error) => {
           // 打不开存储域时本地仍是可用的（只是不持久化），但要留下原因：热更新换版本
           // 时若旧实例还占着同一个域，open() 会失败，外观上只是「设置没保存」。
@@ -527,7 +527,7 @@ function applyUnsafe(ctx, config) {
   /** 云端句柄。null = 薪云插件没装/没就绪，此时所有云操作都直接返回「不可用」。 */
   let cloud = null
   let cloudTimer = null
-  let cloudSeeded = false
+  let cloudSynced = false
   let storageLoaded = false
 
   function noteCloudError(error) {
@@ -703,36 +703,49 @@ function applyUnsafe(ctx, config) {
   }
 
   /**
-   * 首次接入补一次备份：云端还没有本插件的备份、本地已有自选股时上传一次。
+   * 启动时跟云端对一次账（全程只这一次 list 调用，别处不联网）。
    *
-   * 没有这一步，只在「改动后」备份的话，用户装上新版本但还没动过设置就换机，
-   * 云端是空的、历史数据也没了。
+   * 两件事：
+   * 1. 云端已有本插件的备份 → 把「上次备份」补进状态。否则重启后设置页只有内存里的
+   *    `state.cloudLast`，会显示「云端暂无备份」——明明备份好端端躺着，看起来像丢了。
+   * 2. 云端还没有、本地已有自选股 → 补传一次。没有这一步，只在「改动后」备份的话，
+   *    用户装上新版本但还没动过设置就换机，云端是空的、历史数据也没了。
    */
-  async function seedCloudBackup() {
+  async function syncCloudState() {
     if (cloud === null) return
-    if (state.settings.symbols.length === 0) {
-      bootLog('cloud: seed skipped (no symbols)')
-      return
-    }
     try {
       const { files } = await cloud.list()
-      if (Array.isArray(files) && files.some((file) => file?.fileName === CLOUD_FILE)) {
-        bootLog('cloud: seed skipped (cloud already has a backup)')
+      const file = Array.isArray(files)
+        ? files.find((item) => item?.fileName === CLOUD_FILE)
+        : undefined
+      if (file) {
+        if (file.currentVersion !== undefined && file.currentVersion !== null) {
+          state.cloudLast = {
+            version: file.currentVersion,
+            savedAt: file.updatedAt ?? null,
+            deduped: false,
+          }
+        }
+        bootLog(`cloud: found existing backup v${file.currentVersion ?? '?'} @ ${file.updatedAt ?? '?'}`)
+        return
+      }
+      if (state.settings.symbols.length === 0) {
+        bootLog('cloud: seed skipped (no local symbols)')
         return
       }
       const result = await writeCloud(state.settings)
       bootLog(`cloud: seed first backup ${result.ok ? `v${result.version ?? '?'}` : `failed ${result.code ?? ''} ${result.message ?? ''}`}`)
     } catch (error) {
       noteCloudError(error)
-      bootLog(`cloud: seed failed ${cloudMessage(error)}`)
+      bootLog(`cloud: state sync failed ${cloudMessage(error)}`)
     }
   }
 
-  /** 只有在「本地设置已读完 + 云端句柄就绪」时才补传，避免把 patch 初始值当成用户数据。 */
-  function maybeSeedCloud() {
-    if (cloudSeeded || !storageLoaded || cloud === null) return
-    cloudSeeded = true
-    void seedCloudBackup()
+  /** 只有在「本地设置已读完 + 云端句柄就绪」时才动云端，避免把 patch 初始值当成用户数据。 */
+  function maybeSyncCloud() {
+    if (cloudSynced || !storageLoaded || cloud === null) return
+    cloudSynced = true
+    void syncCloudState()
   }
 
   // ⚠️ 必须走 inject：薪云插件在 profile 的 bundle 列表里排在最后，本插件 apply 时
@@ -747,7 +760,7 @@ function applyUnsafe(ctx, config) {
         cloud = cloudCtx.cloud.for(cloudCtx, { pluginKey: 'stock-ticker' })
         state.cloudError = null
         bootLog(`cloud: store ready (${cloud.pluginKey ?? 'stock-ticker'})`)
-        maybeSeedCloud()
+        maybeSyncCloud()
       } catch (error) {
         // 拿不到句柄只降级：本地功能照常。
         state.cloudError = cloudMessage(error)
