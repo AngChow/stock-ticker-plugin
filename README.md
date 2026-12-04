@@ -22,7 +22,7 @@
 
 - **常驻悬浮胶囊**：挂在 `shell.overlay`，任何页面都看得见，可折叠；位置与间距与 DSH 头部按钮行对齐。
 - **展开面板**：点击胶囊展开完整列表，显示名称、代码、现价、涨跌幅，并标注当前交易阶段（盘前 / 盘中 / 午休 / 收盘 / 休市）。
-- **设置页**：`插件 → 自选行情 → 配置` 里管理股票列表、刷新间隔、总开关，保存即热生效并持久化（重启不丢）。
+- **设置页**：左上角 `「自选行情」` 入口里管理股票列表、刷新间隔、总开关，保存即热生效并持久化（重启不丢）。
 - **云备份 / 还原**：同一屏里可把自选股备份到云端（依赖 `dsh-xrxs-cloud` 薪云插件），换电脑或重装后按版本还原；改动后 10 秒自动备份（空列表不自动备份，防止误清空顶掉云端好数据），还原前自动把当前列表另存到本地 `.before-restore/`。
 - **对话内管理**：直接跟 Agent 说「帮我加一只茅台」「刷新改成 5 秒」，会调用 `stock_ticker_manage` 工具。
 - **红涨绿跌**：A 股配色，深色主题下自动换成更亮的红绿。
@@ -135,7 +135,7 @@ node scripts/cloud-e2e.mjs
 
 ```
 index.js            Host 半区：行情引擎、/api/stock-ticker RPC、stock_ticker_manage 工具
-client.js           Client 半区：shell.overlay 悬浮条 + plugins.row.config 插件行配置页
+client.js           Client 半区：shell.overlay 悬浮条 + sidebar.panellist/main 左上角配置页
 lib/
   market-hours.js   交易时段判定（Asia/Shanghai，零副作用）
   normalize.js      股票代码规范化

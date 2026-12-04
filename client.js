@@ -2,7 +2,7 @@
  * stock-ticker — 自选行情悬浮条（Client 半区，浏览器）
  *
  * - shell.overlay：右上角悬浮行情条，全局可见，可折叠；
- * - plugins.row.config：「插件」管理页本插件行的配置页（管理股票、刷新间隔、开关）；
+ * - sidebar.panellist + main：左上角「自选行情」整页配置（管理股票、刷新间隔、开关）；
  * - 数据来自 Host 半区 RPC（同一浏览器认证栅栏），Client 每秒拉取快照，
  *   价格红涨绿跌（A股配色），页脚显示「更新于 Ns 前」每秒跳动。
  */
@@ -28,7 +28,9 @@ window.__ModuleLoader__.load({
       'overlay.updatedAgo': '更新于 {n}s 前',
       'overlay.updating': '行情拉取中…',
       'overlay.never': '等待首次行情…',
-      'overlay.manageHint': '在 插件 → 自选行情 → 配置 中管理股票',
+      'overlay.manageHint': '在左上角「自选行情」里管理股票',
+      'panel.sub': '自选股列表、刷新间隔与薪云备份；行情条显示在界面右上角。',
+      'panel.close': '返回对话',
       'overlay.disabled': '行情显示已关闭',
       'overlay.offline': '行情服务未连接',
       'phase.open': '盘中',
@@ -86,7 +88,9 @@ window.__ModuleLoader__.load({
       'overlay.updatedAgo': 'updated {n}s ago',
       'overlay.updating': 'fetching quotes…',
       'overlay.never': 'waiting for first quote…',
-      'overlay.manageHint': 'Manage stocks in Plugins → Stock Ticker → Configure',
+      'overlay.manageHint': 'Manage stocks from the Stock Ticker entry at the top-left',
+      'panel.sub': 'Watchlist, refresh interval and XinCloud backup. The ticker itself sits at the top-right.',
+      'panel.close': 'Back to chat',
       'overlay.disabled': 'Ticker disabled',
       'overlay.offline': 'quote service unavailable',
       'phase.open': 'open',
@@ -750,11 +754,75 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
       return { t: fallback, disposeRegister: null }
     }
 
+    /* ------------------------------------------------------------------ *
+     * 左上角入口：配置页挂在侧栏顶部（sidebar.panellist + main）
+     *
+     * 不再占用「插件」详情页的 plugins.bundle.config / plugins.row.config。
+     * `sidebar.panellist` 出一行图标，点一下把主区切成同一 id 的 `main` 面板；
+     * 图标只画字形，文字 / 宽度 / 悬停 / 选中态 / tooltip 全由 shell 按 label
+     * 渲染。Esc 或「返回对话」把主区切回会话。
+     * ------------------------------------------------------------------ */
+    const PANEL_ID = 'stock-ticker'
+
+    function PanelGlyph(props) {
+      const size = props && typeof props.size === 'number' ? props.size : 18
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.8,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+        'aria-hidden': 'true', focusable: 'false',
+      },
+        h('path', { d: 'M3 20h18' }),
+        h('path', { d: 'M4 15.5 9 10l3.5 3.5L20 6' }),
+        h('path', { d: 'M16 6h4v4' }),
+      )
+    }
+
+    const PANEL_STYLE = `
+      .stk-nav { box-sizing: border-box; height: 100%; min-height: 0; display: flex; flex-direction: column;
+        background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
+      .stk-nav-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+        padding: calc(18px + var(--dsh-frame-top-clearance, 0px)) clamp(20px, 4vw, 48px) 14px;
+        border-bottom: 1px solid var(--dsw-alias-border-l3); }
+      .stk-nav-title { margin: 0; font-size: 15px; font-weight: 600; }
+      .stk-nav-sub { margin: 4px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+      .stk-nav-close { flex: none; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px;
+        background: transparent; color: var(--dsw-alias-label-secondary); padding: 5px 12px;
+        font-size: 12px; cursor: pointer; }
+      .stk-nav-close:hover { color: var(--dsw-alias-label-primary); }
+      .stk-nav-body { flex: 1 1 auto; min-height: 0; overflow: auto;
+        padding: 18px clamp(20px, 4vw, 48px) 40px; }
+    `
+
+    function PanelPage({ t, onClose }) {
+      React.useEffect(() => {
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return
+          event.stopPropagation()
+          onClose()
+        }
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => document.removeEventListener('keydown', onKeyDown, true)
+      }, [onClose])
+
+      return h('section', { className: 'stk-nav', 'aria-label': t('meta.title') },
+        h('style', null, PANEL_STYLE),
+        h('header', { className: 'stk-nav-head' },
+          h('div', null,
+            h('h2', { className: 'stk-nav-title' }, t('meta.title')),
+            h('p', { className: 'stk-nav-sub' }, t('panel.sub')),
+          ),
+          h('button', { className: 'stk-nav-close', type: 'button', onClick: onClose }, t('panel.close')),
+        ),
+        h('div', { className: 'stk-nav-body' }, h(SettingsPage, { t })),
+      )
+    }
+
     return {
       // Client 侧与 Host 一样有 inject 门控：不声明就直接访问 ctx.slots / ctx.locale
       // 会抛 "cannot get property ... without inject"，导致 client entry 变 failed，
       // 宿主 renderer 的 boot 检查随之失败（整个 App 起不来）。
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'layout'],
       apply(ctx) {
         console.error('[stock-ticker] apply enter | slots=', typeof ctx.slots, 'locale=', typeof ctx.locale)
         try {
@@ -767,19 +835,25 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
             () => h(TickerOverlay, { t }),
           ))
           console.error('[stock-ticker] overlay registered')
-          // 配置页挂在「插件」管理页本插件行的配置入口上（key = 包名#行id），
-          // 不再占用 设置→内置插件 的横向 tab；summary 视图不渲染（行描述已有）。
-          // 配置表单直接内嵌在 bundle 详情页（官方 plugins.bundle.config 机制，
-          // 与 CUA/语音输入插件同款）：打开「插件 → 本插件」即可见，无需跳转。
-          ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(
-            { name: 'plugins.bundle.config', key: 'stock-ticker' },
-            (props) => props?.view === 'page' ? h(SettingsPage, { t }) : null,
-          ))
-          ctx.slots.inject('plugins.row.config', () => ctx.slots.register(
-            { name: 'plugins.row.config', key: 'stock-ticker#stock-ticker' },
-            (props) => props?.view === 'page' ? h(SettingsPage, { t }) : null,
-          ))
-          console.error('[stock-ticker] plugin row config registered')
+          // 配置页放到 DSH 左上角：side.panellist 出图标，main 出整页。
+          const layout = ctx.get('layout')
+          const closePanel = () => {
+            try { layout?.selectPanel(null) } catch { /* 主区已不在面板上 */ }
+          }
+          try {
+            ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
+              { name: 'sidebar.panellist', id: PANEL_ID, order: -80, label: () => t('meta.title') },
+              PanelGlyph,
+            ))
+            ctx.slots.inject('main', () => ctx.slots.register(
+              { name: 'main', key: PANEL_ID, label: () => t('meta.title') },
+              () => h(PanelPage, { t, onClose: closePanel }),
+            ))
+            console.error('[stock-ticker] sidebar panel registered')
+          } catch (error) {
+            // 注册失败只丢入口，不能让整个 renderer 的 boot 检查跟着失败。
+            console.error('[stock-ticker] 左上角入口注册失败:', error)
+          }
         } catch (error) {
           console.error('[stock-ticker] APPLY THREW: ' + String(error && error.stack ? error.stack : error))
           throw error

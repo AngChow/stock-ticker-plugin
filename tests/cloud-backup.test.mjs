@@ -128,6 +128,24 @@ function makeReactMock(states) {
   }
 }
 
+/** 在元素树里找第一个函数型组件元素（整页面板内嵌的设置页）。 */
+function findComponentElement(node) {
+  if (node === null || node === undefined || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findComponentElement(item)
+      if (hit) return hit
+    }
+    return null
+  }
+  if (typeof node.type === 'function') return node
+  for (const child of node.children ?? []) {
+    const hit = findComponentElement(child)
+    if (hit) return hit
+  }
+  return null
+}
+
 /** 渲染设置页，返回渲染出来的整棵元素树。 */
 function renderSettingsPage(states) {
   let captured
@@ -143,6 +161,7 @@ function renderSettingsPage(states) {
 
   const registered = []
   const ctx = {
+    get(name) { return name === 'layout' ? { selectPanel() {} } : undefined },
     effect() {},
     // bind 直接回 key：断言就看 key，不依赖具体文案，改了中文也不会误报。
     locale: { register() { return () => {} }, bind() { return key => key } },
@@ -153,10 +172,14 @@ function renderSettingsPage(states) {
   }
   mod.apply(ctx)
 
-  const page = registered.find(entry => entry.options.name === 'plugins.bundle.config')
-  assert.ok(page, '缺少 plugins.bundle.config 槽位')
-  const element = page.component({ view: 'page' })
-  return element.type(element.props)
+  const page = registered.find(entry => entry.options.name === 'main')
+  assert.ok(page, '缺少 main 槽位')
+  // main 面板 → PanelPage（带标题与「返回对话」）→ 内嵌的 SettingsPage：逐层调到设置页本体。
+  const panel = page.component()
+  const section = panel.type(panel.props)
+  const settings = findComponentElement(section)
+  assert.ok(settings, '整页面板里应内嵌设置页组件')
+  return settings.type(settings.props)
 }
 
 function collectText(node, out = []) {

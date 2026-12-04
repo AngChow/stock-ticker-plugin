@@ -65,11 +65,12 @@ test('client 插件必须声明 slots/locale 的 inject', () => {
   assert.ok(mod.inject.includes('locale'), "inject 必须包含 'locale'")
 })
 
-test('apply 注册 overlay、bundle 内嵌配置与行配置页三个槽位，且翻译可用', () => {
+test('apply 注册 overlay、左上角入口与整页配置三个槽位，且翻译可用', () => {
   const { mod } = loadClientModule()
   const slots = []
   const injections = []
   const ctx = {
+    get(name) { return name === 'layout' ? { selectPanel() {} } : undefined },
     effect(fn) { const dispose = fn(); if (typeof dispose === 'function') dispose },
     locale: {
       register() { return () => {} },
@@ -86,7 +87,7 @@ test('apply 注册 overlay、bundle 内嵌配置与行配置页三个槽位，�
 
   mod.apply(ctx)
 
-  assert.deepEqual(injections.map(([owner]) => owner), ['shell.overlay', 'plugins.bundle.config', 'plugins.row.config'])
+  assert.deepEqual(injections.map(([owner]) => owner), ['shell.overlay', 'sidebar.panellist', 'main'])
   for (const [, factory] of injections) factory()
   assert.equal(slots.length, 3)
 
@@ -97,23 +98,24 @@ test('apply 注册 overlay、bundle 内嵌配置与行配置页三个槽位，�
   assert.equal(typeof overlay.options.order, 'number')
   assert.equal(overlay.options.label(), '自选行情', 'shell.overlay 的 label 应解析为中文标题')
 
-  const bundleConfig = bySlot.get('plugins.bundle.config')
-  assert.ok(bundleConfig, '缺少槽位 plugins.bundle.config')
-  assert.equal(bundleConfig.options.key, 'stock-ticker', 'key 应为包名')
-  assert.equal(bundleConfig.component({ view: 'summary' }), null)
-  assert.ok(bundleConfig.component({ view: 'page' }), 'page 视图应返回设置页元素')
+  const entry = bySlot.get('sidebar.panellist')
+  assert.ok(entry, '缺少槽位 sidebar.panellist')
+  assert.equal(entry.options.id, 'stock-ticker', '入口 id 应为包名')
+  assert.equal(typeof entry.options.order, 'number')
+  assert.ok(entry.options.order < 0, '左上角入口应排在核心导航之前')
+  assert.equal(entry.options.label(), '自选行情', '入口 label 应解析为中文标题')
 
-  const rowConfig = bySlot.get('plugins.row.config')
-  assert.ok(rowConfig, '缺少槽位 plugins.row.config')
-  assert.equal(rowConfig.options.key, 'stock-ticker#stock-ticker', 'key 应为 包名#行id')
-  assert.equal(rowConfig.component({ view: 'summary' }), null)
-  assert.ok(rowConfig.component({ view: 'page' }), 'page 视图应返回设置页元素')
+  const panel = bySlot.get('main')
+  assert.ok(panel, '缺少槽位 main')
+  assert.equal(panel.options.key, entry.options.id, 'main 的 key 应与入口 id 同名')
+  assert.ok(panel.component(), 'main 面板应返回设置页元素')
 })
 
 test('三个槽位组件首次调用不抛错', () => {
   const { mod } = loadClientModule()
   const slots = []
   const ctx = {
+    get(name) { return name === 'layout' ? { selectPanel() {} } : undefined },
     effect() {},
     locale: { register() { return () => {} }, bind() { return key => key } },
     slots: {
@@ -123,11 +125,11 @@ test('三个槽位组件首次调用不抛错', () => {
   }
   mod.apply(ctx)
   for (const { options, component } of slots) {
-    // 按槽位分发 props：keyed 配置槽给 view；详情页动作给本插件 subject；list 槽（overlay）无 props。
-    const props = (options.name === 'plugins.row.config' || options.name === 'plugins.bundle.config') ? { view: 'page' } : undefined
-    const element = component(props)
+    // 所有槽位都不需要外部 props：overlay / 入口图标由 shell 注入，main 面板自取页面。
+    const element = component({ size: 18, active: false })
     assert.ok(element, `${options.name} 组件应返回元素`)
-    // 模拟 React 调度一次函数组件体
+    // 模拟 React 调度一次函数组件体；图标这类直接返回 host 元素（svg）的槽位到此为止。
+    if (typeof element.type !== 'function') continue
     const rendered = element.type(element.props)
     assert.ok(rendered, `${options.name} 组件体应返回元素`)
   }
