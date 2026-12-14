@@ -1,7 +1,8 @@
 /**
  * stock-ticker — 自选行情悬浮条（Client 半区，浏览器）
  *
- * - shell.overlay：右上角悬浮行情条，全局可见，可折叠；
+ * - conversation.session.header.utilities：会话标题栏右上角的行情胶囊（排在宿主
+ *   「后台任务」之后），喂给宿主布局跟其它控件同排，不再用固定像素猜位置；
  * - sidebar.panellist + main：左上角「自选行情」整页配置（管理股票、刷新间隔、开关）；
  * - 数据来自 Host 半区 RPC（同一浏览器认证栅栏），Client 每秒拉取快照，
  *   价格红涨绿跌（A股配色），页脚显示「更新于 Ns 前」每秒跳动。
@@ -163,30 +164,25 @@ window.__ModuleLoader__.load({
 .stk-flat { color: var(--dsw-alias-label-secondary); }
 body[data-ds-dark-theme] .stk-up { color: #f87171; }
 body[data-ds-dark-theme] .stk-down { color: #34d399; }
-.stk-overlay { position: fixed; top: 8px; right: 176px; z-index: 90; font-size: 12px;
+/* 胶囊是会话标题栏里的一枚成员，尺寸/配色跟着宿主的按钮行走（26px 高、8px 圆角、
+   透明底 + hover 浅底），不再自带浮层背景，避免和「后台任务」那块在视觉上打架。 */
+.stk-seat { display: flex; align-items: center; font-size: 12px;
   font-family: inherit; user-select: none;
   /* macOS 桌面端顶部标题栏是窗口拖拽区（data-window-drag）。Electron 的
-     app-region 按几何判定、不看堆叠：悬浮条落在拖拽区内必须显式 no-drag，
+     app-region 按几何判定、不看堆叠：胶囊落在拖拽区内必须显式 no-drag，
      否则点击被系统当成拖窗口，onClick 永远不触发（与宿主 leadingSeat 同款做法）。 */
   -webkit-app-region: no-drag; }
-.stk-pill { display: flex; align-items: center; gap: 7px; box-sizing: border-box;
-  height: 32px; padding: 0 12px; border-radius: 999px;
-  background: rgba(255,255,255,.82);
-  -webkit-backdrop-filter: blur(14px) saturate(180%);
-  backdrop-filter: blur(14px) saturate(180%);
-  border: 1px solid rgba(255,255,255,.55);
-  box-shadow: 0 1px 6px rgba(0,0,0,.10); cursor: pointer; line-height: 1.2; }
-.stk-pill:hover { border-color: var(--dsw-alias-border-l2); }
-body[data-ds-dark-theme] .stk-pill {
-  background: rgba(38,38,42,.78);
-  border-color: rgba(255,255,255,.12);
-  box-shadow: 0 1px 8px rgba(0,0,0,.38);
-}
-body[data-ds-dark-theme] .stk-pill:hover { border-color: rgba(255,255,255,.22); }
+.stk-pill { display: flex; align-items: center; gap: 6px; box-sizing: border-box;
+  height: 26px; padding: 0 9px; border-radius: 8px;
+  background: transparent; border: 1px solid transparent;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer; line-height: 1.2; }
+.stk-pill:hover { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
 .stk-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--dsw-alias-state-idle-primary); }
 .stk-dot.live { background: var(--dsw-alias-state-success-primary); animation: stk-pulse 2s ease-in-out infinite; }
 @keyframes stk-pulse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
-.stk-panel { width: 330px; border-radius: 12px; overflow: hidden;
+.stk-panel { position: fixed; z-index: 400; width: 330px; max-width: calc(100vw - 16px);
+  border-radius: 12px; overflow: hidden;
   background: rgba(255,255,255,.86);
   -webkit-backdrop-filter: blur(18px) saturate(180%);
   backdrop-filter: blur(18px) saturate(180%);
@@ -348,9 +344,42 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
       )
     }
 
-    function TickerOverlay({ t }) {
+    /**
+     * 会话标题栏右上角的行情胶囊。
+     *
+     * 位置交给宿主布局：注册进 conversation.session.header.utilities 后，胶囊会和
+     * 「后台任务」、会话「⋯」同排自动排开。以前是 shell.overlay + right:176px 的
+     * 固定悬浮层，新版 DSH 在头部右侧加了「后台任务」胶囊后就被压住/重叠了。
+     */
+    function TickerSeat({ t }) {
       const { snapshot, error } = useSnapshot()
       const [expanded, setExpanded] = React.useState(false)
+      const [anchor, setAnchor] = React.useState(null)
+      const seatRef = React.useRef(null)
+
+      // 展开面板用 fixed 定位挂在胶囊正下方、右边缘对齐；头部高度随宿主变化，
+      // 所以每次展开/窗口变化都重新量一次，不写死 top。
+      const place = React.useCallback(() => {
+        const el = seatRef.current
+        if (!el || typeof window === 'undefined') return
+        const rect = el.getBoundingClientRect()
+        setAnchor({
+          top: Math.round(rect.bottom + 6),
+          right: Math.max(8, Math.round(window.innerWidth - rect.right)),
+        })
+      }, [])
+
+      React.useEffect(() => {
+        if (!expanded) return undefined
+        place()
+        if (typeof window === 'undefined') return undefined
+        window.addEventListener('resize', place)
+        window.addEventListener('scroll', place, true)
+        return () => {
+          window.removeEventListener('resize', place)
+          window.removeEventListener('scroll', place, true)
+        }
+      }, [expanded, place])
 
       const quotes = snapshot?.quotes ?? []
       const live = snapshot?.live === true
@@ -358,7 +387,7 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
       const agoSec = snapshot?.snapshotAt ? Math.max(0, Math.round((Date.now() - snapshot.snapshotAt) / 1000)) : null
       const head = quotes.find(quote => !quote.missing) ?? quotes[0]
 
-      return h('div', { className: 'stk-overlay' },
+      return h('div', { className: 'stk-seat', ref: seatRef },
         h('style', null, STYLE),
         !expanded
         && h('div', {
@@ -377,7 +406,10 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
               )
             : h('span', { className: 'stk-name' }, t('overlay.title')),
         ),
-        expanded && h('div', { className: 'stk-panel' },
+        expanded && h('div', {
+          className: 'stk-panel',
+          style: anchor ?? { top: 48, right: 16 },
+        },
           h('div', { className: 'stk-head' },
             h('span', { className: `stk-dot${live ? ' live' : ''}` }),
             h('span', { className: 'stk-head-title' }, t('overlay.title')),
@@ -830,11 +862,13 @@ body[data-ds-dark-theme] .stk-foot { border-color: rgba(255,255,255,.08); }
           console.error('[stock-ticker] translator ready, dispose=', typeof disposeRegister)
           if (disposeRegister) ctx.effect(() => disposeRegister, 'stock-ticker: locale')
 
-          ctx.slots.inject('shell.overlay', () => ctx.slots.register(
-            { name: 'shell.overlay', id: 'stock-ticker', order: 90, label: () => t('meta.title') },
-            () => h(TickerOverlay, { t }),
+          // 会话标题栏的右侧工具位：和「后台任务」同一个 flex 行，order 0 排在宿主
+          // 自带的两项之后、会话「⋯」之前，位置由宿主分配，不会再和谁叠在一起。
+          ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register(
+            { name: 'conversation.session.header.utilities', id: 'stock-ticker', order: 0, label: () => t('meta.title') },
+            () => h(TickerSeat, { t }),
           ))
-          console.error('[stock-ticker] overlay registered')
+          console.error('[stock-ticker] header seat registered')
           // 配置页放到 DSH 左上角：side.panellist 出图标，main 出整页。
           const layout = ctx.get('layout')
           const closePanel = () => {

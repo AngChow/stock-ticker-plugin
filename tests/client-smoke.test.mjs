@@ -65,7 +65,7 @@ test('client 插件必须声明 slots/locale 的 inject', () => {
   assert.ok(mod.inject.includes('locale'), "inject 必须包含 'locale'")
 })
 
-test('apply 注册 overlay、左上角入口与整页配置三个槽位，且翻译可用', () => {
+test('apply 注册标题栏胶囊、左上角入口与整页配置三个槽位，且翻译可用', () => {
   const { mod } = loadClientModule()
   const slots = []
   const injections = []
@@ -87,16 +87,22 @@ test('apply 注册 overlay、左上角入口与整页配置三个槽位，且翻
 
   mod.apply(ctx)
 
-  assert.deepEqual(injections.map(([owner]) => owner), ['shell.overlay', 'sidebar.panellist', 'main'])
+  assert.deepEqual(injections.map(([owner]) => owner), [
+    'conversation.session.header.utilities',
+    'sidebar.panellist',
+    'main',
+  ])
   for (const [, factory] of injections) factory()
   assert.equal(slots.length, 3)
 
   const bySlot = new Map(slots.map(entry => [entry.options.name, entry]))
-  const overlay = bySlot.get('shell.overlay')
-  assert.ok(overlay, '缺少槽位 shell.overlay')
-  assert.equal(overlay.options.id, 'stock-ticker')
-  assert.equal(typeof overlay.options.order, 'number')
-  assert.equal(overlay.options.label(), '自选行情', 'shell.overlay 的 label 应解析为中文标题')
+  const seat = bySlot.get('conversation.session.header.utilities')
+  assert.ok(seat, '缺少槽位 conversation.session.header.utilities')
+  assert.equal(seat.options.id, 'stock-ticker')
+  assert.equal(typeof seat.options.order, 'number')
+  // 排在宿主自带的「后台任务」(-10) 与会话「⋯」之间，也就是胶囊在右、后台任务在左。
+  assert.ok(seat.options.order > -5, '胶囊应排在「后台任务」之后')
+  assert.equal(seat.options.label(), '自选行情', '标题栏胶囊的 label 应解析为中文标题')
 
   const entry = bySlot.get('sidebar.panellist')
   assert.ok(entry, '缺少槽位 sidebar.panellist')
@@ -125,7 +131,7 @@ test('三个槽位组件首次调用不抛错', () => {
   }
   mod.apply(ctx)
   for (const { options, component } of slots) {
-    // 所有槽位都不需要外部 props：overlay / 入口图标由 shell 注入，main 面板自取页面。
+    // 所有槽位都不需要外部 props：标题栏胶囊 / 入口图标由 shell 注入，main 面板自取页面。
     const element = component({ size: 18, active: false })
     assert.ok(element, `${options.name} 组件应返回元素`)
     // 模拟 React 调度一次函数组件体；图标这类直接返回 host 元素（svg）的槽位到此为止。
