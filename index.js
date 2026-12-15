@@ -171,6 +171,24 @@ export function nonLiveFetchPlan({ phase, today, lastLiveYmd, closeSettledYmd, f
 }
 
 /**
+ * 一次非盘中快照请求完成后，能否为「当前列表」销账（纯函数，便于单测）。
+ *
+ * 必须同时满足：
+ * - 这次请求确实拿到了数据（snapshotAt 变了）；
+ * - 请求发出时盯的列表和落地时的当前列表一致。
+ *
+ * 第二条不能省：启动时宿主先用手工配置里的默认股票发起快照，storageDomain
+ * 异步读完本地自选列表后会换掉 settings 并再 tick 一次；若第一次请求还在途，
+ * takeSnapshotOnce 会因 snapshotPending 直接返回。旧请求回来后如果只按
+ * snapshotAt 销账，fetchedForCurrentList 会被错误置 true，午休/收盘这种
+ * 非盘中阶段又没有秒级轮询兜底，于是当前列表一只都查不到，胶囊只能显示
+ * 「深002714 —」（0.2.4 的午休空窗问题）。
+ */
+export function snapshotCoversCurrentList({ snapshotAtBefore, snapshotAtAfter, requestedKey, currentKey }) {
+  return snapshotAtAfter !== snapshotAtBefore && requestedKey === currentKey
+}
+
+/**
  * 失败退避（纯函数，便于单测）：上一次取数失败后隔多久再试。
  * 盘中希望尽快恢复（≤10s），非盘中（盘前/午休/收盘）断网时不值得每秒空转，
  * 但也要保证网络恢复后一分钟内能自愈 —— 上限 60s。
@@ -841,12 +859,23 @@ function applyUnsafe(ctx, config) {
   function takeSnapshotOnce() {
     if (snapshotPending) return
     const before = state.snapshotAt
+    const listKey = state.settings.symbols.join(',')
     snapshotPending = true
     const finish = () => {
       snapshotPending = false
       // 失败时不销账：fetchedForCurrentList 保持 false，退避窗口过后自动再试，
       // 避免「开机时网络没就绪 → 整个午休都空着、错误挂一小时」（0.2.3 的老问题）。
-      if (state.snapshotAt !== before) state.fetchedForCurrentList = true
+      // 请求期间列表被换掉（典型：启动时默认配置先发请求、存储随后读回真实自选）
+      // 也不能销账，否则新列表在非盘中永远不会再拉（0.2.4 的午休空窗）。
+      const currentKey = state.settings.symbols.join(',')
+      if (snapshotCoversCurrentList({
+        snapshotAtBefore: before,
+        snapshotAtAfter: state.snapshotAt,
+        requestedKey: listKey,
+        currentKey,
+      })) {
+        state.fetchedForCurrentList = true
+      }
     }
     void pollOnce().then(finish, finish)
   }

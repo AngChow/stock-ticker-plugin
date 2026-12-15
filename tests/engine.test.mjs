@@ -10,7 +10,7 @@ import { marketPhase, shanghaiNow, isLivePhase, effectivePhase, PHASE_LABELS } f
 import { normalizeSymbol, displayCode } from '../lib/normalize.js'
 import { fetchTencentQuotes, quotesFresh, describeFetchError } from '../lib/quotes-tencent.js'
 import { parseZhangleQuote, htApiKey, resetHtApiKeyCache } from '../lib/zhangle.js'
-import { normalizeSettings, nonLiveFetchPlan, retryBackoffMs, RETRY_MAX_LIVE_MS, RETRY_MAX_IDLE_MS } from '../index.js'
+import { normalizeSettings, nonLiveFetchPlan, snapshotCoversCurrentList, retryBackoffMs, RETRY_MAX_LIVE_MS, RETRY_MAX_IDLE_MS } from '../index.js'
 
 function at(ymd, hhmm, offsetDays = 0) {
   // 在上海时区构造一个确定时刻（本地为 Asia/Shanghai 环境下直接用本地时间等价）
@@ -267,6 +267,31 @@ test('nonLiveFetchPlan: 首次启动与新列表取一次快照', () => {
     nonLiveFetchPlan({ phase: 'closed', today: '2026-11-21', lastLiveYmd: '2026-11-20', closeSettledYmd: '2026-11-20', fetchedForCurrentList: false }),
     'snapshot',
   )
+})
+
+test('snapshotCoversCurrentList: 请求期间列表被换掉时不能销账', () => {
+  // 正常：请求的列表就是当前列表，且拿到了数据 → 销账。
+  assert.equal(snapshotCoversCurrentList({
+    snapshotAtBefore: 100,
+    snapshotAtAfter: 200,
+    requestedKey: 'sz002714,sz000100',
+    currentKey: 'sz002714,sz000100',
+  }), true)
+  // 启动竞态：默认配置的旧请求回来时，本地存储已把列表换成真实自选 → 不销账，
+  // 下一次 tick 还会为新列表再取一次快照（午休/收盘空窗的回归）。
+  assert.equal(snapshotCoversCurrentList({
+    snapshotAtBefore: 100,
+    snapshotAtAfter: 200,
+    requestedKey: 'sh600519,sh601688,sz300750',
+    currentKey: 'sz002714,sz000100',
+  }), false)
+  // 失败（snapshotAt 没变）即使列表一致也不销账。
+  assert.equal(snapshotCoversCurrentList({
+    snapshotAtBefore: 100,
+    snapshotAtAfter: 100,
+    requestedKey: 'sz002714,sz000100',
+    currentKey: 'sz002714,sz000100',
+  }), false)
 })
 
 test('quotesFresh: 行情时间戳是否为上海时区今天', () => {
